@@ -7215,6 +7215,22 @@
   "lastEdited": {
     "message": "Last edited"
   },
+  "lastAccessed": {
+    "message": "Last accessed",
+    "description": "Sorts vault items by when they were last autofilled or launched, and labels that date and time."
+  },
+  "sortBy": {
+    "message": "Sort by",
+    "description": "Label of the button that opens the vault list's sort options."
+  },
+  "newestFirst": {
+    "message": "Newest first",
+    "description": "Shown beside the chosen date-based sort option. The most recent items are at the top."
+  },
+  "oldestFirst": {
+    "message": "Oldest first",
+    "description": "Shown beside the chosen date-based sort option. The least recent items are at the top."
+  },
   "ownerYou": {
     "message": "Owner: You"
   },

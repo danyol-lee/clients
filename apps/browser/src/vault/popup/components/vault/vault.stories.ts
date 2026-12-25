@@ -87,6 +87,7 @@ import { VaultPopupListTableFiltersService } from "../../services/vault-popup-li
 import { VaultPopupLoadingService } from "../../services/vault-popup-loading.service";
 import { VaultPopupScrollPositionService } from "../../services/vault-popup-scroll-position.service";
 import { VaultPopupSectionService } from "../../services/vault-popup-section.service";
+import { VaultPopupSort, VaultPopupSortService } from "../../services/vault-popup-sort.service";
 import { VaultPopupTourService } from "../../services/vault-popup-tour.service";
 import { PopupCipherViewLike } from "../../views/popup-cipher.view";
 
@@ -585,6 +586,10 @@ const buildProviders = (args: StoryArgs) => {
         updateSectionOpenStoredState: () => Promise.resolve(),
       },
     },
+    {
+      provide: VaultPopupSortService,
+      useValue: { sort$: of(VaultPopupSort.Name), pick: () => Promise.resolve() },
+    },
     { provide: VaultCopyButtonsService, useValue: { showQuickCopyActions$: of(false) } },
     { provide: CompactModeService, useValue: { enabled$: of(false) } },
     {
@@ -760,6 +765,11 @@ const buildProviders = (args: StoryArgs) => {
           resetSearch: "Reset search",
           clearSearchTooltip: "Clear by clicking here or pressing Esc.",
           name: "Name",
+          sortBy: "Sort by",
+          lastAccessed: "Last accessed",
+          newestFirst: "Newest first",
+          oldestFirst: "Oldest first",
+          never: "Never",
           autofillSuggestions: "Autofill suggestions",
           itemSuggestions: "Suggested items",
           refresh: "Refresh",

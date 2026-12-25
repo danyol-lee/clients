@@ -22,6 +22,7 @@ import {
   startWith,
   timer,
 } from "rxjs";
+import { userEvent, within } from "storybook/test";
 
 import { CollectionService } from "@bitwarden/admin-console/common";
 import { WINDOW } from "@bitwarden/angular/services/injection-tokens";
@@ -63,6 +64,7 @@ import {
 } from "@bitwarden/components";
 import { ConsoleLogService, LogService } from "@bitwarden/logging";
 import { StateProvider } from "@bitwarden/state";
+import { startClockAtStoryNow, STORY_NOW } from "@bitwarden/storybook";
 import { ShareLinkService } from "@bitwarden/tools-share";
 import {
   CoachmarkService,
@@ -93,6 +95,11 @@ import {
 import { VaultPopupLoadingService } from "../../../services/vault-popup-loading.service";
 import { VaultPopupScrollPositionService } from "../../../services/vault-popup-scroll-position.service";
 import { VaultPopupSectionService } from "../../../services/vault-popup-section.service";
+import {
+  VaultPopupSort,
+  VaultPopupSortOption,
+  VaultPopupSortService,
+} from "../../../services/vault-popup-sort.service";
 import { VaultPopupTourService } from "../../../services/vault-popup-tour.service";
 import { PopupCipherViewLike } from "../../../views/popup-cipher.view";
 
@@ -284,6 +291,8 @@ type StoryArgs = {
   };
   /** Sections rendered collapsed. Defaults to all expanded. */
   collapsedSections?: VaultSection[];
+  /** The sort the story starts with. Defaults to name. */
+  sort?: VaultPopupSort;
   /** The vault the page is narrowed to. Defaults to All items. */
   scope?: VaultScope;
   /** Shared folder filter options. Defaults to {@link COLLECTION_OPTIONS}. */
@@ -464,6 +473,8 @@ const buildProviders = (args: StoryArgs) => {
   // A signal, matching the real service's return type, so a section header toggle re-renders.
   const collapsedSections = signal(new Set(args.collapsedSections ?? []));
 
+  const sort$ = new BehaviorSubject<VaultPopupSort>(args.sort ?? VaultPopupSort.Name);
+
   return [
     { provide: WINDOW, useValue: fakeWindow },
     {
@@ -536,6 +547,19 @@ const buildProviders = (args: StoryArgs) => {
       },
     },
     {
+      provide: VaultPopupSortService,
+      // Persisted for real by the sort service; here it just keeps the story interactive.
+      useValue: {
+        sort$,
+        pick: async (option: VaultPopupSortOption) =>
+          sort$.next(
+            option === VaultPopupSort.LastAccessed && sort$.value === VaultPopupSort.LastAccessed
+              ? VaultPopupSort.LastAccessedOldest
+              : option,
+          ),
+      },
+    },
+    {
       provide: CompactModeService,
       useValue: { enabled$: of(false) },
     },
@@ -571,6 +595,11 @@ const buildProviders = (args: StoryArgs) => {
           resetSearch: "Reset search",
           clearSearchTooltip: "Clear by clicking here or pressing Esc.",
           name: "Name",
+          sortBy: "Sort by",
+          lastAccessed: "Last accessed",
+          newestFirst: "Newest first",
+          oldestFirst: "Oldest first",
+          never: "Never",
           autofillSuggestions: "Autofill suggestions",
           autofillSuggestionsTip: "Save a login item for this site to autofill",
           itemSuggestions: "Suggested items",
@@ -710,7 +739,13 @@ const buildProviders = (args: StoryArgs) => {
       provide: RestrictedItemTypesService,
       useValue: { restricted$: of([]) },
     },
-    { provide: CipherService, useValue: {} },
+    {
+      provide: CipherService,
+      useValue: {
+        getLocaleSortingFunction: () => (a: PopupCipherViewLike, b: PopupCipherViewLike) =>
+          a.name.localeCompare(b.name),
+      },
+    },
     { provide: PasswordRepromptService, useValue: { passwordRepromptCheck: async () => true } },
     { provide: ToastService, useValue: {} },
     { provide: DialogService, useValue: {} },
@@ -992,6 +1027,56 @@ export const CollapsedSections: Story = {
   render: () => ({
     template: `<div class="tw-flex tw-flex-col" style="height: 500px"><app-vault-popup-list-table></app-vault-popup-list-table></div>`,
   }),
+};
+
+/** Give a login a last-accessed time, in hours before the stories' fixed clock. */
+const accessedHoursAgo = (name: string, hours: number): CipherView => {
+  const cipher = makeLogin({ name });
+  cipher.localData = { lastUsedDate: STORY_NOW.getTime() - hours * 60 * 60 * 1000 };
+  return cipher;
+};
+
+const SORTABLE_CIPHERS: PopupCipherViewLike[] = [
+  accessedHoursAgo("Example Bank", 72),
+  accessedHoursAgo("Example Forum", 1),
+  accessedHoursAgo("Example Mail", 26),
+  makeLogin({ name: "Example Shop" }),
+  makeLogin({ name: "Example Travel", username: undefined }),
+];
+
+const sortedStory = (sort: VaultPopupSort): Story => ({
+  beforeEach: startClockAtStoryNow,
+  decorators: [
+    applicationConfig({
+      providers: buildProviders({
+        autoFillCiphers: [],
+        favoriteCiphers: [],
+        filteredCiphers: SORTABLE_CIPHERS,
+        loading: false,
+        sort,
+      }),
+    }),
+  ],
+  render: () => ({
+    template: `<div class="tw-flex tw-flex-col" style="height: 500px"><app-vault-popup-list-table></app-vault-popup-list-table></div>`,
+  }),
+});
+
+// Sorted by last accessed: newest first, each row showing its time if it was today, else its
+// date. The last two were never used.
+export const SortedByLastAccessed: Story = sortedStory(VaultPopupSort.LastAccessed);
+
+// Last accessed picked a second time: oldest first, with never-used items still at the end.
+export const SortedByLastAccessedOldestFirst: Story = sortedStory(
+  VaultPopupSort.LastAccessedOldest,
+);
+
+// The open sort menu, with the current order beside the chosen option.
+export const SortMenu: Story = {
+  ...sortedStory(VaultPopupSort.LastAccessed),
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await within(canvasElement).findByRole("button", { name: "Sort by" }));
+  },
 };
 
 // The current tab is blocklisted: the autofill section heading reads "Suggested items"

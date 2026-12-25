@@ -25,6 +25,7 @@ import { VaultPopupItemsService } from "./vault-popup-items.service";
 import { VaultPopupListTableFiltersService } from "./vault-popup-list-table-filters.service";
 import { VaultPopupListTableService } from "./vault-popup-list-table.service";
 import { VaultPopupLoadingService } from "./vault-popup-loading.service";
+import { VaultPopupSort, VaultPopupSortService } from "./vault-popup-sort.service";
 
 describe("VaultPopupListTableService", () => {
   let service: VaultPopupListTableService;
@@ -43,6 +44,7 @@ describe("VaultPopupListTableService", () => {
   const hasFilterApplied$ = new BehaviorSubject<boolean>(false);
   const autofillAllowed$ = new BehaviorSubject<boolean>(true);
   const applyScopedFilter = jest.fn();
+  const sort$ = new BehaviorSubject<VaultPopupSort>(VaultPopupSort.Name);
 
   const currentTabIsOnBlocklist$ = new BehaviorSubject<boolean>(false);
   /** The chip selection, as the table's `filterValues` reports it. */
@@ -72,8 +74,10 @@ describe("VaultPopupListTableService", () => {
     currentTabIsOnBlocklist$.next(false);
     selectedFilters$.next({ cipherType: null, organization: [], collection: [], folder: [] });
     memberOrganizations$.next([]);
+    sort$.next(VaultPopupSort.Name);
 
     cipherService = mock<CipherService>();
+    cipherService.getLocaleSortingFunction.mockReturnValue((a, b) => a.name.localeCompare(b.name));
     vaultPopupAutofillService = mock<VaultPopupAutofillService>();
     vaultPopupAutofillService.currentTabIsOnBlocklist$ = currentTabIsOnBlocklist$.asObservable();
     vaultPopupAutofillService.autofillAllowed$ = autofillAllowed$.asObservable();
@@ -103,6 +107,7 @@ describe("VaultPopupListTableService", () => {
           provide: VaultPopupLoadingService,
           useValue: { loading$: loading$.asObservable() },
         },
+        { provide: VaultPopupSortService, useValue: { sort$: sort$.asObservable() } },
         { provide: CipherService, useValue: cipherService },
         { provide: AccountService, useValue: accountService },
         { provide: PasswordRepromptService, useValue: passwordRepromptService },
@@ -143,6 +148,94 @@ describe("VaultPopupListTableService", () => {
 
       expect(rows.map((r) => r._section)).toEqual(["autofill", "favorites", "allItems"]);
       expect(rows.map((r) => r.cipher.name)).toEqual(["Autofill", "Favorite", "All Items"]);
+    });
+
+    describe("sort", () => {
+      /** An item last used on the given day of August 2026, as a list view reports it. */
+      const usedOn = (name: string, day: number) =>
+        makeCipher({
+          name,
+          localData: { lastUsedDate: new Date(Date.UTC(2026, 7, day)).toISOString() },
+        });
+      const neverUsed = (name: string) => makeCipher({ id: name, name });
+
+      const names = async () =>
+        (await firstValueFrom(service.rows$)).map((row) => `${row._section}:${row.cipher.name}`);
+
+      it("keeps the incoming order when sorting by name", async () => {
+        filteredCiphers$.next([usedOn("A", 1), neverUsed("B"), usedOn("C", 3)]);
+
+        expect(await names()).toEqual(["allItems:A", "allItems:B", "allItems:C"]);
+      });
+
+      it("puts the newest first and never-used items last by name", async () => {
+        sort$.next(VaultPopupSort.LastAccessed);
+        filteredCiphers$.next([neverUsed("Z"), usedOn("A", 1), neverUsed("B"), usedOn("C", 3)]);
+
+        expect(await names()).toEqual(["allItems:C", "allItems:A", "allItems:B", "allItems:Z"]);
+      });
+
+      it("puts the oldest first when reversed, with never-used items still last by name", async () => {
+        sort$.next(VaultPopupSort.LastAccessedOldest);
+        filteredCiphers$.next([neverUsed("Z"), usedOn("C", 3), neverUsed("B"), usedOn("A", 1)]);
+
+        expect(await names()).toEqual(["allItems:A", "allItems:C", "allItems:B", "allItems:Z"]);
+      });
+
+      it("orders full views, which hold milliseconds, among list views", async () => {
+        sort$.next(VaultPopupSort.LastAccessed);
+        const fullView = makeCipher({
+          id: "Full",
+          name: "Full",
+          localData: { lastUsedDate: Date.UTC(2026, 7, 2) },
+        });
+        filteredCiphers$.next([usedOn("A", 1), fullView, usedOn("C", 3)]);
+
+        expect(await names()).toEqual(["allItems:C", "allItems:Full", "allItems:A"]);
+      });
+
+      it("sorts search results", async () => {
+        sort$.next(VaultPopupSort.LastAccessed);
+        hasSearchText$.next(true);
+        filteredCiphers$.next([usedOn("A", 1), usedOn("C", 3)]);
+
+        expect(await names()).toEqual(["allItems:C", "allItems:A"]);
+      });
+
+      it("leaves the other sections and the source list in their own order", async () => {
+        sort$.next(VaultPopupSort.LastAccessed);
+        const ciphers = [usedOn("A", 1), usedOn("C", 3)];
+        autoFillCiphers$.next(ciphers);
+        favoriteCiphers$.next(ciphers);
+        filteredCiphers$.next(ciphers);
+
+        expect(await names()).toEqual([
+          "autofill:A",
+          "autofill:C",
+          "favorites:A",
+          "favorites:C",
+          "allItems:C",
+          "allItems:A",
+        ]);
+        expect(ciphers.map((cipher) => cipher.name)).toEqual(["A", "C"]);
+      });
+
+      it("re-sorts when the user picks another sort", async () => {
+        filteredCiphers$.next([usedOn("A", 1), usedOn("C", 3)]);
+        expect(await names()).toEqual(["allItems:A", "allItems:C"]);
+
+        sort$.next(VaultPopupSort.LastAccessed);
+
+        expect(await names()).toEqual(["allItems:C", "allItems:A"]);
+      });
+
+      it("gives each row its last-accessed time, or null", async () => {
+        filteredCiphers$.next([usedOn("A", 1), neverUsed("B")]);
+
+        const rows = await firstValueFrom(service.rows$);
+
+        expect(rows.map((row) => row.lastAccessed)).toEqual([new Date(Date.UTC(2026, 7, 1)), null]);
+      });
     });
 
     /**

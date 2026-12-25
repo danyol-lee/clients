@@ -50,6 +50,7 @@ import { VaultPopupAutofillService } from "./vault-popup-autofill.service";
 import { VaultPopupItemsService } from "./vault-popup-items.service";
 import { VaultPopupListTableFiltersService } from "./vault-popup-list-table-filters.service";
 import { VaultPopupLoadingService } from "./vault-popup-loading.service";
+import { VaultPopupSort, VaultPopupSortService } from "./vault-popup-sort.service";
 
 /** The section a row belongs to within the vault list table. */
 export type VaultSection = "autofill" | "favorites" | "allItems";
@@ -81,7 +82,18 @@ export type VaultTableRow = {
   cipher: PopupCipherViewLike;
   _section: VaultSection;
   actions: VaultRowActions;
+  /** When the cipher was last autofilled or launched on this device. `null` if it never was. */
+  lastAccessed: Date | null;
 };
+
+/**
+ * Reads a cipher's last-used time. List views hold an ISO string and full views (revealed, or failed
+ * to decrypt) hold milliseconds, so the raw values can't be compared with each other.
+ */
+function lastAccessedDate(cipher: CipherViewLike): Date | null {
+  const lastUsed = cipher.localData?.lastUsedDate;
+  return lastUsed ? new Date(lastUsed) : null;
+}
 
 /** Inputs that decide a row's action affordances. */
 interface RowActionContext {
@@ -107,6 +119,7 @@ export class VaultPopupListTableService {
   private readonly router = inject(Router);
   private readonly vaultPopupAutofillService = inject(VaultPopupAutofillService);
   private readonly listFiltersService = inject(VaultPopupListTableFiltersService);
+  private readonly sortService = inject(VaultPopupSortService);
 
   /**
    * The vault the page's `:vaultId` route segment narrows to.
@@ -179,6 +192,7 @@ export class VaultPopupListTableService {
    * The rows to render, in display order. When a search is active the list collapses to a single
    * flat "all items" section (mirroring the existing vault, which folds every filtered cipher into
    * one container); otherwise it splits into the autofill, favorites, and all-items sections.
+   * The chosen sort orders the all-items section only.
    */
   readonly rows$: Observable<VaultTableRow[]> = combineLatest([
     this.vaultPopupItemsService.autoFillCiphers$,
@@ -187,8 +201,14 @@ export class VaultPopupListTableService {
     this.vaultPopupItemsService.hasSearchText$,
     this.rowActionContext$,
     this.scope$,
+    this.sortService.sort$,
   ]).pipe(
-    map(([autoFillCiphers, favoriteCiphers, filteredCiphers, hasSearchText, context, scope]) => {
+    map(([autoFillCiphers, favoriteCiphers, filtered, hasSearchText, context, scope, sort]) => {
+      const filteredCiphers =
+        sort === VaultPopupSort.Name
+          ? filtered
+          : this.sortByLastAccessed(filtered, sort === VaultPopupSort.LastAccessedOldest);
+
       /** One section's rows: the ciphers the scope admits, in display order. */
       const section = (ciphers: PopupCipherViewLike[], name: VaultSection) =>
         ciphers
@@ -271,6 +291,28 @@ export class VaultPopupListTableService {
     return { ...selected, organization: [] as string[] };
   }
 
+  /**
+   * Newest or oldest first. Never-accessed ciphers come last either way, so they don't bury the
+   * ones with a time. Ties sort by name. Leaves `ciphers` as it is.
+   */
+  private sortByLastAccessed(
+    ciphers: PopupCipherViewLike[],
+    oldestFirst: boolean,
+  ): PopupCipherViewLike[] {
+    const compareNames = this.cipherService.getLocaleSortingFunction();
+    const never = oldestFirst ? Infinity : -Infinity;
+    return ciphers
+      .map((cipher) => ({ cipher, time: lastAccessedDate(cipher)?.getTime() ?? never }))
+      .sort((a, b) =>
+        a.time === b.time
+          ? compareNames(a.cipher, b.cipher)
+          : a.time < b.time === oldestFirst
+            ? -1
+            : 1,
+      )
+      .map(({ cipher }) => cipher);
+  }
+
   private toRow(
     cipher: PopupCipherViewLike,
     section: VaultSection,
@@ -280,6 +322,7 @@ export class VaultPopupListTableService {
       cipher,
       _section: section,
       actions: this.resolveActions(cipher, section, context),
+      lastAccessed: lastAccessedDate(cipher),
     };
   }
 

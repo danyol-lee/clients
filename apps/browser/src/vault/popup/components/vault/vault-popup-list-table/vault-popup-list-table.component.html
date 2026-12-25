@@ -21,14 +21,50 @@
     [filterDialogOpen]="showFilterDialog()"
     (filterDialogOpenChange)="setFilterDialogOpen($event)"
   >
-    <bit-search
-      class="tw-flex-1"
-      autocomplete="off"
-      [placeholder]="'search' | i18n"
-      [(ngModel)]="searchText"
-      (ngModelChange)="onSearchTextChanged()"
-      [appAutofocus]="autofocusSearch"
-    ></bit-search>
+    <!--
+      Shares the search's slot to stay on its line: the toolbar's end slot takes a row of its own at
+      popup widths. A section header can't hold the button, as a collapsible one is itself a button.
+    -->
+    <div ngProjectAs="bit-search" class="tw-flex tw-flex-1 tw-min-w-0 tw-items-center tw-gap-3">
+      <bit-search
+        class="tw-flex-1"
+        autocomplete="off"
+        [placeholder]="'search' | i18n"
+        [(ngModel)]="searchText"
+        (ngModelChange)="onSearchTextChanged()"
+        [appAutofocus]="autofocusSearch"
+      ></bit-search>
+      <button
+        type="button"
+        id="vault-popup-list-table_button_sort"
+        bitIconButton="bwi-up-down-btn"
+        [label]="'sortBy' | i18n"
+        [bitMenuTriggerFor]="sortMenu"
+      ></button>
+      <bit-menu #sortMenu>
+        @for (option of sortOptions; track option.value) {
+          <button
+            type="button"
+            bitMenuItem
+            role="menuitemradio"
+            [id]="'vault-popup-list-table_button_sort-' + option.value"
+            [attr.aria-checked]="activeSort().option === option.value"
+            (click)="pickSort(option.value)"
+          >
+            <bit-icon
+              name="bwi-check"
+              slot="start"
+              class="tw-w-4"
+              [class.tw-invisible]="activeSort().option !== option.value"
+            ></bit-icon>
+            {{ option.labelKey | i18n }}
+            @if (activeSort().option === option.value && activeSort().orderKey; as orderKey) {
+              <span slot="end">{{ orderKey | i18n }}</span>
+            }
+          </button>
+        }
+      </bit-menu>
+    </div>
 
     <bit-filter-menu
       key="cipherType"
@@ -160,6 +196,7 @@
           row.actions.titleKey
             | i18n: row.cipher.name : CipherViewLikeUtils.getLogin(row.cipher)?.username
         "
+        [attr.aria-describedby]="showsLastAccessed(row) ? 'last-accessed-' + row.cipher.id : null"
         class="tw-flex tw-items-center tw-gap-2 tw-w-full tw-min-w-0 tw-p-0 tw-bg-transparent tw-border-0 tw-text-left tw-text-main tw-cursor-pointer focus-visible:tw-outline-none"
       >
         <div class="tw-justify-start tw-w-7 tw-flex tw-shrink-0">
@@ -191,8 +228,30 @@
               }
             </div>
           </div>
-          <span class="tw-text-muted tw-text-xs tw-truncate">
-            <app-vault-row-subtitle [cipher]="row.cipher"></app-vault-row-subtitle>
+          <span class="tw-flex tw-gap-1.5 tw-min-w-0 tw-text-muted tw-text-xs">
+            <!-- Hidden when blank, so the gap doesn't indent the time. -->
+            <app-vault-row-subtitle
+              class="tw-truncate empty:tw-hidden"
+              [cipher]="row.cipher"
+            ></app-vault-row-subtitle>
+            @if (showsLastAccessed(row)) {
+              <!-- Never truncated: it is what the list is ordered by. -->
+              <span [id]="'last-accessed-' + row.cipher.id" class="tw-shrink-0">
+                <span class="tw-sr-only">{{ "lastAccessed" | i18n }}</span>
+                @if (row.lastAccessed; as lastAccessed) {
+                  <!-- A native title, since it replaces the row button's own on hover. -->
+                  <span
+                    aria-hidden="true"
+                    data-testid="last-accessed"
+                    [title]="lastAccessed | date: 'short'"
+                    >{{ lastAccessed | date: lastAccessedFormat(lastAccessed) }}</span
+                  >
+                  <span class="tw-sr-only">{{ lastAccessed | date: "short" }}</span>
+                } @else {
+                  <span data-testid="last-accessed">{{ "never" | i18n }}</span>
+                }
+              </span>
+            }
           </span>
         </div>
       </button>

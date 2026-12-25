@@ -66,6 +66,7 @@ import { VaultPopupListTableFiltersService } from "../../../services/vault-popup
 import { VaultPopupListTableService } from "../../../services/vault-popup-list-table.service";
 import { VaultPopupLoadingService } from "../../../services/vault-popup-loading.service";
 import { VaultPopupSectionService } from "../../../services/vault-popup-section.service";
+import { VaultPopupSort, VaultPopupSortService } from "../../../services/vault-popup-sort.service";
 import { VaultPopupTourService } from "../../../services/vault-popup-tour.service";
 import { PopupCipherViewLike } from "../../../views/popup-cipher.view";
 import { VAULT_ROW_ICON, VaultRowIcon } from "../vault-row-slots/vault-row-icon.token";
@@ -160,6 +161,12 @@ describe("VaultPopupListTableComponent", () => {
   const vaultPopupSectionService = {
     getOpenDisplayStateForSection: jest.fn().mockReturnValue(() => true),
     updateSectionOpenStoredState: jest.fn(),
+  };
+
+  const sort$ = new BehaviorSubject<VaultPopupSort>(VaultPopupSort.Name);
+  const vaultPopupSortService = {
+    sort$: sort$.asObservable(),
+    pick: jest.fn(),
   };
 
   const cipherTypes$ = new BehaviorSubject<ChipFilterOption<CipherType>[]>([]);
@@ -259,6 +266,7 @@ describe("VaultPopupListTableComponent", () => {
     hasSearchText$.next(false);
     hasFilterApplied$.next(false);
     autofillAllowed$.next(true);
+    sort$.next(VaultPopupSort.Name);
     compactModeEnabled$.next(false);
     cipherTypes$.next([]);
     organizations$.next([]);
@@ -306,6 +314,7 @@ describe("VaultPopupListTableComponent", () => {
         { provide: VaultPopupItemsService, useValue: vaultPopupItemsService },
         { provide: VaultPopupLoadingService, useValue: vaultPopupLoadingService },
         { provide: VaultPopupSectionService, useValue: vaultPopupSectionService },
+        { provide: VaultPopupSortService, useValue: vaultPopupSortService },
         {
           provide: VaultPopupListTableFiltersService,
           useValue: vaultPopupListTableFiltersService,
@@ -315,7 +324,10 @@ describe("VaultPopupListTableComponent", () => {
         { provide: I18nService, useValue: mock<I18nService>({ t: (k: string) => k }) },
         { provide: LiveAnnouncer, useValue: liveAnnouncer },
         { provide: RevealedCipherService, useClass: NoopRevealedCipherService },
-        { provide: CipherService, useValue: mock<CipherService>() },
+        {
+          provide: CipherService,
+          useValue: mock<CipherService>({ getLocaleSortingFunction: () => () => 0 }),
+        },
         { provide: AccountService, useValue: { activeAccount$: of({ id: "test-user-id" }) } },
         { provide: PasswordRepromptService, useValue: mock<PasswordRepromptService>() },
         { provide: DialogService, useValue: mock<DialogService>() },
@@ -418,6 +430,110 @@ describe("VaultPopupListTableComponent", () => {
         "favorites",
         true,
       );
+    });
+  });
+
+  describe("sort", () => {
+    /** See the note on the collapsible sections' `render` — the virtualized viewport needs a height. */
+    const render = async () => {
+      fixture.nativeElement.style.height = "600px";
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+
+    // Local times, as the row compares and formats in the user's own time zone.
+    const usedAt = new Date(2026, 7, 17, 9, 5);
+    const used = makeCipher({ id: "used", localData: { lastUsedDate: usedAt.getTime() } });
+
+    const timeElements = (): HTMLElement[] =>
+      Array.from(fixture.nativeElement.querySelectorAll("[data-testid=last-accessed]"));
+    const times = () => timeElements().map((time) => time.textContent);
+
+    /** Formatted times separate "AM" with a narrow no-break space. */
+    const normalizeSpaces = (text: string | null) => text?.replace(/\s/g, " ");
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    const menuItems = (): HTMLButtonElement[] => {
+      fixture.nativeElement.querySelector("#vault-popup-list-table_button_sort").click();
+      fixture.detectChanges();
+      // The menu renders in an overlay, outside the component.
+      return Array.from(document.querySelectorAll("[role=menuitemradio]"));
+    };
+
+    it("still projects the search box", async () => {
+      await render();
+
+      expect(fixture.nativeElement.querySelector("bit-table-toolbar bit-search")).not.toBeNull();
+    });
+
+    it("hides last-accessed times when sorting by name", async () => {
+      filteredCiphers$.next([used]);
+      await render();
+
+      expect(times()).toEqual([]);
+    });
+
+    it("shows times on the all-items rows only when sorting by last accessed", async () => {
+      sort$.next(VaultPopupSort.LastAccessed);
+      favoriteCiphers$.next([used]);
+      filteredCiphers$.next([used]);
+      await render();
+
+      expect(times()).toEqual(["8/17/26"]);
+    });
+
+    it.each([
+      { when: "earlier today", now: new Date(2026, 7, 17, 23, 59), expected: "9:05 AM" },
+      { when: "yesterday", now: new Date(2026, 7, 18, 0, 1), expected: "8/17/26" },
+      { when: "on this day last year", now: new Date(2027, 7, 17, 9, 5), expected: "8/17/26" },
+    ])("shortens the time of an item accessed $when", async ({ now, expected }) => {
+      jest.spyOn(Date, "now").mockReturnValue(now.getTime());
+      sort$.next(VaultPopupSort.LastAccessed);
+      filteredCiphers$.next([used]);
+      await render();
+
+      const [time] = timeElements();
+      expect(normalizeSpaces(time.textContent)).toBe(expected);
+      expect(normalizeSpaces(time.title)).toBe("8/17/26, 9:05 AM");
+    });
+
+    it("shows never for an item that was not accessed", async () => {
+      sort$.next(VaultPopupSort.LastAccessed);
+      filteredCiphers$.next([makeCipher({ id: "unused" })]);
+      await render();
+
+      expect(times()).toEqual(["never"]);
+    });
+
+    it.each([
+      { sort: VaultPopupSort.LastAccessed, order: "newestFirst" },
+      { sort: VaultPopupSort.LastAccessedOldest, order: "oldestFirst" },
+    ])("shows times and marks last accessed as $order", async ({ sort, order }) => {
+      sort$.next(sort);
+      filteredCiphers$.next([used]);
+      await render();
+
+      expect(times()).toHaveLength(1);
+      const [name, lastAccessed] = menuItems();
+      expect(name.getAttribute("aria-checked")).toBe("false");
+      expect(lastAccessed.getAttribute("aria-checked")).toBe("true");
+      expect(lastAccessed.textContent).toContain(order);
+    });
+
+    it("marks the current sort in the menu and saves the picked one", async () => {
+      await render();
+
+      const [name, lastAccessed] = menuItems();
+      expect(name.getAttribute("aria-checked")).toBe("true");
+      expect(lastAccessed.getAttribute("aria-checked")).toBe("false");
+
+      lastAccessed.click();
+
+      expect(vaultPopupSortService.pick).toHaveBeenCalledWith(VaultPopupSort.LastAccessed);
     });
   });
 

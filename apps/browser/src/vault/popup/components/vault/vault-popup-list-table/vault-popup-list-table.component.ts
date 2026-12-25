@@ -55,6 +55,7 @@ import {
   IconButtonModule,
   IconComponent,
   IconTileOptions,
+  MenuModule,
   ScrollCollapseSourceDirective,
   SearchModule,
   StatusLockupComponent,
@@ -93,6 +94,11 @@ import {
 import { VaultPopupLoadingService } from "../../../services/vault-popup-loading.service";
 import { VaultPopupScrollPositionService } from "../../../services/vault-popup-scroll-position.service";
 import { VaultPopupSectionService } from "../../../services/vault-popup-section.service";
+import {
+  VaultPopupSort,
+  VaultPopupSortOption,
+  VaultPopupSortService,
+} from "../../../services/vault-popup-sort.service";
 import { VaultPopupTourService } from "../../../services/vault-popup-tour.service";
 import { collectionOptionsInScope, folderOptionsInScope } from "../../../utils/filter-options";
 import { PopupCipherViewLike } from "../../../views/popup-cipher.view";
@@ -159,6 +165,7 @@ function contributedFilter(filter: VaultItemFilter | null): VaultItemFilter | nu
     FilterMenuModule,
     IconButtonModule,
     IconComponent,
+    MenuModule,
     SearchModule,
     StatusLockupComponent,
     SvgComponent,
@@ -175,6 +182,7 @@ export class VaultPopupListTableComponent {
   private readonly vaultPopupLoadingService = inject(VaultPopupLoadingService);
   private readonly vaultPopupAutofillService = inject(VaultPopupAutofillService);
   private readonly vaultPopupSectionService = inject(VaultPopupSectionService);
+  private readonly sortService = inject(VaultPopupSortService);
   private readonly compactModeService = inject(CompactModeService);
   private readonly configService = inject(ConfigService);
   private readonly importUpgradeNavigationService = inject(ImportUpgradeNavigationService);
@@ -690,6 +698,43 @@ export class VaultPopupListTableComponent {
   protected readonly allItemsOpenState = computed(
     () => this.vaultPopupSectionService.getOpenDisplayStateForSection("allItems")() ?? true,
   );
+
+  /** The sort menu's options, in display order. */
+  protected readonly sortOptions = Object.freeze([
+    { value: VaultPopupSort.Name, labelKey: "name" },
+    { value: VaultPopupSort.LastAccessed, labelKey: "lastAccessed" },
+  ] as const);
+
+  private readonly sort = toSignal(this.sortService.sort$, { initialValue: VaultPopupSort.Name });
+
+  /** The active menu option, and the order it is in where it has more than one. */
+  protected readonly activeSort = computed(
+    (): { option: VaultPopupSortOption; orderKey: string | null } => {
+      switch (this.sort()) {
+        case VaultPopupSort.LastAccessed:
+          return { option: VaultPopupSort.LastAccessed, orderKey: "newestFirst" };
+        case VaultPopupSort.LastAccessedOldest:
+          return { option: VaultPopupSort.LastAccessed, orderKey: "oldestFirst" };
+        default:
+          return { option: VaultPopupSort.Name, orderKey: null };
+      }
+    },
+  );
+
+  protected pickSort(option: VaultPopupSortOption) {
+    return this.sortService.pick(option);
+  }
+
+  /** Whether a row shows its last-accessed time: only in the section that time is ordering. */
+  protected showsLastAccessed(row: VaultTableRow): boolean {
+    return this.sort() !== VaultPopupSort.Name && row._section === "allItems";
+  }
+
+  /** The time for today, else the date. Both together would crowd out the row's subtitle. */
+  protected lastAccessedFormat(lastAccessed: Date): "shortTime" | "shortDate" {
+    const today = new Date(Date.now()).toDateString();
+    return lastAccessed.toDateString() === today ? "shortTime" : "shortDate";
+  }
 
   /** Persist a section's open/closed state when the user toggles its collapsible header. */
   protected setSectionCollapsed(section: "favorites" | "allItems", collapsed: boolean) {
